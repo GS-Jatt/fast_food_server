@@ -1,5 +1,8 @@
+use std::sync::Arc;
+
 use fast_food_server::{
     app,
+    features::auth::token::JwtKeys,
     shared::{config::Config, state::AppState},
 };
 use sqlx::postgres::PgPoolOptions;
@@ -27,7 +30,13 @@ async fn main() {
         .await
         .expect("database migrations failed");
 
-    let app = app::router(AppState { db }, config.allowed_origins);
+    let jwt = JwtKeys::new(config.jwt_secret.as_bytes())
+        .unwrap_or_else(|err| panic!("invalid JWT_SECRET: {err}"));
+    let state = AppState {
+        db,
+        jwt: Arc::new(jwt),
+    };
+    let app = app::router(state, config.allowed_origins);
 
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port))
         .await

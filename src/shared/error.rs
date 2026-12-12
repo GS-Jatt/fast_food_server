@@ -11,6 +11,7 @@ use serde_json::json;
 pub enum AppError {
     BadRequest(String),
     Unauthorized,
+    InvalidCredentials,
     NotFound,
     Conflict(String),
     Internal(String),
@@ -32,6 +33,10 @@ impl IntoResponse for AppError {
         let (status, message) = match self {
             AppError::BadRequest(msg) => (StatusCode::BAD_REQUEST, msg),
             AppError::Unauthorized => (StatusCode::UNAUTHORIZED, "unauthorized".to_owned()),
+            AppError::InvalidCredentials => (
+                StatusCode::UNAUTHORIZED,
+                "invalid email or password".to_owned(),
+            ),
             AppError::NotFound => (StatusCode::NOT_FOUND, "not found".to_owned()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg),
             AppError::Internal(detail) => {
