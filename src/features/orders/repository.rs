@@ -1,7 +1,7 @@
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
-use super::model::{DeliveryDetails, OrderDto, OrderItemDto, OrderSummaryDto};
+use super::model::{DeliveryDetails, OrderDto, OrderItemDto, OrderSummaryDto, ReorderLine};
 use crate::features::cart::model::CartLine;
 
 /// Newest orders shown in a customer's history.
@@ -53,6 +53,28 @@ pub async fn insert_items(
     .execute(db)
     .await?;
     Ok(())
+}
+
+/// The lines of `order_id` in bill order, each with whether its dish is live
+/// and in stock. Empty when the order is missing or not `user_id`'s.
+pub async fn reorder_lines(
+    db: impl PgExecutor<'_>,
+    user_id: Uuid,
+    order_id: Uuid,
+) -> sqlx::Result<Vec<ReorderLine>> {
+    sqlx::query_as(
+        "SELECT oi.menu_item_id, oi.name, oi.quantity,
+                (m.archived_at IS NULL AND NOT m.sold_out) AS available
+         FROM order_items oi
+         JOIN orders o ON o.id = oi.order_id
+         JOIN menu_items m ON m.id = oi.menu_item_id
+         WHERE oi.order_id = $1 AND o.user_id = $2
+         ORDER BY oi.line_number",
+    )
+    .bind(order_id)
+    .bind(user_id)
+    .fetch_all(db)
+    .await
 }
 
 pub async fn list_summaries(db: &PgPool, user_id: Uuid) -> sqlx::Result<Vec<OrderSummaryDto>> {

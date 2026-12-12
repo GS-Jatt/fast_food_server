@@ -353,3 +353,149 @@ async fn price_change_after_order_keeps_history(pool: PgPool) {
     assert_eq!(detail["items"][0]["name"], "Margherita");
     assert_eq!(detail["totalPaise"], 24900);
 }
+
+/// Fills the bill with `items`, places the order and returns its id.
+async fn place(app: &axum::Router, token: &str, items: Value) -> String {
+    fill_cart(app, token, items).await;
+    let (status, order) = call(app, "POST", "/api/v1/orders", Some(token), Some(delivery())).await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    order["id"].as_str().unwrap().to_owned()
+}
+
+async fn reorder(app: &axum::Router, token: &str, order_id: &str) -> (StatusCode, Value) {
+    let uri = format!("/api/v1/orders/{order_id}/reorder");
+    call(app, "POST", &uri, Some(token), None).await
+}
+
+fn quantities(cart: &Value) -> Vec<(String, i64)> {
+    cart["items"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|i| {
+            (
+                i["name"].as_str().unwrap().to_owned(),
+                i["quantity"].as_i64().unwrap(),
+            )
+        })
+        .collect()
+}
+
+#[sqlx::test]
+async fn reorder_fills_cart_from_order(pool: PgPool) {
+    let margherita = item_id(&pool, "Margherita").await;
+    let lassi = item_id(&pool, "Mango Lassi").await;
+    let app = app(pool);
+    let (token, _) = signup(&app, "again@example.com").await;
+    let order_id = place(
+        &app,
+        &token,
+        json!([{ "menuItemId": margherita, "quantity": 2 }, { "menuItemId": lassi, "quantity": 1 }]),
+    )
+    .await;
+
+    let (status, body) = reorder(&app, &token, &order_id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        quantities(&body["cart"]),
+        [("Margherita".to_owned(), 2), ("Mango Lassi".to_owned(), 1)]
+    );
+    assert_eq!(body["cart"]["totalPaise"], 2 * 24900 + 9900);
+    assert_eq!(body["skipped"], json!([]));
+    assert_eq!(body["added"], 2);
+
+    let (_, cart) = call(&app, "GET", "/api/v1/cart", Some(&token), None).await;
+    assert_eq!(cart, body["cart"], "the bill is saved, not just returned");
+}
+
+#[sqlx::test]
+async fn reorder_merges_and_caps_quantity(pool: PgPool) {
+    let margherita = item_id(&pool, "Margherita").await;
+    let lassi = item_id(&pool, "Mango Lassi").await;
+    let app = app(pool);
+    let (token, _) = signup(&app, "merge@example.com").await;
+    let order_id = place(
+        &app,
+        &token,
+        json!([{ "menuItemId": margherita, "quantity": 10 }, { "menuItemId": lassi, "quantity": 1 }]),
+    )
+    .await;
+    fill_cart(
+        &app,
+        &token,
+        json!([{ "menuItemId": margherita, "quantity": 15 }]),
+    )
+    .await;
+
+    let (status, body) = reorder(&app, &token, &order_id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(
+        quantities(&body["cart"]),
+        [("Margherita".to_owned(), 20), ("Mango Lassi".to_owned(), 1)],
+        "existing lines stay first; 15 + 10 is capped at 20"
+    );
+}
+
+#[sqlx::test]
+async fn reorder_skips_sold_out_and_archived_items(pool: PgPool) {
+    let margherita = item_id(&pool, "Margherita").await;
+    let lassi = item_id(&pool, "Mango Lassi").await;
+    let farmhouse = item_id(&pool, "Farmhouse").await;
+    let app = app(pool.clone());
+    let (token, _) = signup(&app, "skip@example.com").await;
+    let order_id = place(
+        &app,
+        &token,
+        json!([
+            { "menuItemId": margherita, "quantity": 1 },
+            { "menuItemId": lassi, "quantity": 1 },
+            { "menuItemId": farmhouse, "quantity": 1 }
+        ]),
+    )
+    .await;
+    sqlx::query("UPDATE menu_items SET sold_out = true WHERE id = $1")
+        .bind(lassi)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE menu_items SET archived_at = now() WHERE id = $1")
+        .bind(farmhouse)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let (status, body) = reorder(&app, &token, &order_id).await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+    assert_eq!(quantities(&body["cart"]), [("Margherita".to_owned(), 1)]);
+    assert_eq!(body["skipped"], json!(["Mango Lassi", "Farmhouse"]));
+    assert_eq!(
+        body["added"], 1,
+        "lets the web say when nothing could be added"
+    );
+}
+
+#[sqlx::test]
+async fn reorder_other_users_order_is_404(pool: PgPool) {
+    let margherita = item_id(&pool, "Margherita").await;
+    let app = app(pool);
+    let (owner, _) = signup(&app, "owner@example.com").await;
+    let (other, _) = signup(&app, "other@example.com").await;
+    let order_id = place(
+        &app,
+        &owner,
+        json!([{ "menuItemId": margherita, "quantity": 1 }]),
+    )
+    .await;
+
+    let (status, _) = reorder(&app, &other, &order_id).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (_, cart) = call(&app, "GET", "/api/v1/cart", Some(&other), None).await;
+    assert_eq!(
+        cart["items"],
+        json!([]),
+        "nothing leaks into the caller's bill"
+    );
+
+    let (status, _) = reorder(&app, &owner, "00000000-0000-0000-0000-000000000000").await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}

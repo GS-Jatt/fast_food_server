@@ -6,11 +6,14 @@ use axum::{
 use uuid::Uuid;
 
 use super::{
-    model::{OrderDto, OrderSummaryDto, PlaceOrderRequest},
+    model::{OrderDto, OrderSummaryDto, PlaceOrderRequest, ReorderDto, merge_into_cart},
     repository,
 };
 use crate::{
-    features::{auth::extract::AuthUser, cart},
+    features::{
+        auth::extract::AuthUser,
+        cart::{self, model::CartEntry},
+    },
     shared::{
         error::{AppError, AppResult},
         extract::AppJson,
@@ -29,7 +32,7 @@ pub async fn place_order(
     let delivery = request.validate()?;
 
     let mut tx = state.db.begin().await?;
-    cart::repository::lock(&mut *tx, user.id).await?;
+    cart::repository::lock(&mut tx, user.id).await?;
     let lines = cart::repository::load_lines(&mut *tx, user.id).await?;
 
     if lines.is_empty() {
@@ -74,4 +77,42 @@ pub async fn get_order(
         .await?
         .map(Json)
         .ok_or(AppError::NotFound)
+}
+
+/// Adds a past order's dishes to the caller's bill, merged with what is
+/// already there. Dishes that are sold out, archived or past the bill's line
+/// limit are left out and named in `skipped`. Another user's order is 404.
+pub async fn reorder(
+    State(state): State<AppState>,
+    AuthUser(user): AuthUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Json<ReorderDto>> {
+    let mut tx = state.db.begin().await?;
+    let ordered = repository::reorder_lines(&mut *tx, user.id, id).await?;
+    if ordered.is_empty() {
+        return Err(AppError::NotFound);
+    }
+
+    cart::repository::lock(&mut tx, user.id).await?;
+    let entries = cart::repository::load_lines(&mut *tx, user.id)
+        .await?
+        .iter()
+        .map(|line| CartEntry {
+            menu_item_id: line.menu_item_id,
+            quantity: line.quantity,
+        })
+        .collect();
+    let (entries, skipped) = merge_into_cart(entries, &ordered);
+    let added = ordered.len() - skipped.len();
+    cart::repository::save(&mut *tx, user.id, &entries).await?;
+    let cart = cart::repository::load_lines(&mut *tx, user.id)
+        .await?
+        .into();
+    tx.commit().await?;
+
+    Ok(Json(ReorderDto {
+        cart,
+        added,
+        skipped,
+    }))
 }

@@ -1,4 +1,4 @@
-use sqlx::{PgExecutor, PgPool, types::Json};
+use sqlx::{PgConnection, PgExecutor, PgPool, types::Json};
 use uuid::Uuid;
 
 use super::model::{CartEntry, CartLine};
@@ -47,11 +47,16 @@ pub async fn save(
 }
 
 /// Locks the caller's cart row until the transaction ends, so two checkouts
-/// of the same cart run one after the other.
-pub async fn lock(db: impl PgExecutor<'_>, user_id: Uuid) -> sqlx::Result<()> {
+/// or reorders of the same cart run one after the other. Creates an empty row
+/// first: without one there is nothing to lock and both would write.
+pub async fn lock(db: &mut PgConnection, user_id: Uuid) -> sqlx::Result<()> {
+    sqlx::query("INSERT INTO carts (user_id) VALUES ($1) ON CONFLICT (user_id) DO NOTHING")
+        .bind(user_id)
+        .execute(&mut *db)
+        .await?;
     sqlx::query("SELECT 1 FROM carts WHERE user_id = $1 FOR UPDATE")
         .bind(user_id)
-        .fetch_optional(db)
+        .fetch_one(db)
         .await?;
     Ok(())
 }
