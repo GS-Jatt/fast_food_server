@@ -1,5 +1,6 @@
 use std::collections::HashMap;
 
+use chrono::{DateTime, Utc};
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
@@ -193,6 +194,14 @@ async fn items_by_order(
     Ok(by_order)
 }
 
+/// Who an order belongs to and when it last moved, for its event.
+#[derive(sqlx::FromRow)]
+pub struct StatusChange {
+    pub user_id: Uuid,
+    pub owner_is_demo: bool,
+    pub updated_at: DateTime<Utc>,
+}
+
 /// Moves the order to `target` only if it is in one of `from`, in a single
 /// conditional statement, so of two staff moving the same order at once
 /// exactly one succeeds. `None` when nothing moved: the order is missing,
@@ -203,15 +212,15 @@ pub async fn set_status(
     target: OrderStatus,
     from: &[OrderStatus],
     demo_only: bool,
-) -> sqlx::Result<Option<Uuid>> {
+) -> sqlx::Result<Option<StatusChange>> {
     let from: Vec<&str> = from.iter().map(|status| status.as_str()).collect();
-    sqlx::query_scalar(
+    sqlx::query_as(
         "UPDATE orders o SET status = $2, updated_at = now()
          FROM users u
          WHERE o.id = $1 AND u.id = o.user_id
            AND o.status = ANY($3)
            AND (NOT $4 OR u.is_demo)
-         RETURNING o.id",
+         RETURNING o.user_id, u.is_demo AS owner_is_demo, o.updated_at",
     )
     .bind(id)
     .bind(target.as_str())

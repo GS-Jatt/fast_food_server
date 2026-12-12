@@ -7,7 +7,11 @@ use axum::{
 };
 use std::sync::Arc;
 
-use fast_food_server::{app, features::auth::token::JwtKeys, shared::state::AppState};
+use fast_food_server::{
+    app,
+    features::auth::token::JwtKeys,
+    shared::{events::EventBus, state::AppState},
+};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
@@ -18,6 +22,7 @@ pub fn app(pool: PgPool) -> Router {
     let state = AppState {
         db: pool,
         jwt: Arc::new(JwtKeys::new(TEST_JWT_SECRET).unwrap()),
+        events: EventBus::new(),
     };
     app::router(state, vec![])
 }

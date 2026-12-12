@@ -17,6 +17,8 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orders/{id}", get(handlers::get_order))
         .route("/orders/{id}/reorder", post(handlers::reorder))
+        .route("/orders/{id}/events", get(handlers::order_events))
         .route("/admin/orders", get(handlers::kitchen_orders))
+        .route("/admin/events", get(handlers::kitchen_events))
         .route("/admin/orders/{id}/status", patch(handlers::update_status))
 }

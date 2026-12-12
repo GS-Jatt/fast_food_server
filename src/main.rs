@@ -3,7 +3,7 @@ use std::sync::Arc;
 use fast_food_server::{
     app,
     features::auth::token::JwtKeys,
-    shared::{config::Config, jobs, state::AppState},
+    shared::{config::Config, events::EventBus, jobs, state::AppState},
 };
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
@@ -37,6 +37,7 @@ async fn main() {
     let state = AppState {
         db,
         jwt: Arc::new(jwt),
+        events: EventBus::new(),
     };
     let app = app::router(state, config.allowed_origins);
 

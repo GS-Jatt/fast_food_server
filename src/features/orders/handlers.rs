@@ -2,7 +2,12 @@ use axum::{
     Json,
     extract::{Path, Query, State},
     http::StatusCode,
+    response::{
+        IntoResponse,
+        sse::{Event, Sse},
+    },
 };
+use tokio_stream::Stream;
 use uuid::Uuid;
 
 use super::{
@@ -14,11 +19,15 @@ use super::{
 };
 use crate::{
     features::{
-        auth::extract::{AuthUser, Staff},
+        auth::{
+            extract::{AuthUser, Staff, TokenUser},
+            model::Role,
+        },
         cart::{self, model::CartEntry},
     },
     shared::{
         error::{AppError, AppResult},
+        events::{OrderEvent, OrderEventKind},
         extract::AppJson,
         state::AppState,
     },
@@ -59,6 +68,15 @@ pub async fn place_order(
     let order = repository::find_order(&state.db, Viewer::Owner(user.id), order_id)
         .await?
         .ok_or_else(|| AppError::Internal("order vanished after insert".to_owned()))?;
+    state.events.publish(OrderEvent {
+        kind: OrderEventKind::Placed,
+        order_id,
+        status: order.status.clone(),
+        delivery_name: order.delivery_name.clone(),
+        at: order.created_at,
+        user_id: user.id,
+        from_demo: user.is_demo,
+    });
     Ok((StatusCode::CREATED, Json(order)))
 }
 
@@ -160,12 +178,49 @@ pub async fn update_status(
     let order = repository::find_order(&state.db, Viewer::of(&staff), id)
         .await?
         .ok_or(AppError::NotFound)?;
-    if moved.is_none() {
+    let Some(change) = moved else {
         return Err(AppError::Conflict(format!(
             "order is {}, so it can't become {}",
             order.status,
             target.as_str()
         )));
-    }
+    };
+    state.events.publish(OrderEvent {
+        kind: OrderEventKind::StatusChanged,
+        order_id: id,
+        status: target.as_str().to_owned(),
+        delivery_name: order.delivery_name.clone(),
+        at: change.updated_at,
+        user_id: change.user_id,
+        from_demo: change.owner_is_demo,
+    });
     Ok(Json(order))
+}
+
+/// Live events for one order: its owner, or staff allowed to read it. Takes
+/// `?token=` because `EventSource` cannot send headers.
+pub async fn order_events(
+    State(state): State<AppState>,
+    TokenUser(user): TokenUser,
+    Path(id): Path<Uuid>,
+) -> AppResult<Sse<impl Stream<Item = Result<Event, axum::Error>>>> {
+    repository::find_order(&state.db, Viewer::of(&user), id)
+        .await?
+        .ok_or(AppError::NotFound)?;
+    Ok(state.events.stream(move |event| event.order_id == id))
+}
+
+/// Live events for the kitchen board. Demo staff hear only about demo
+/// accounts' orders.
+pub async fn kitchen_events(
+    State(state): State<AppState>,
+    TokenUser(user): TokenUser,
+) -> AppResult<impl IntoResponse> {
+    if user.role != Role::Staff {
+        return Err(AppError::Forbidden);
+    }
+    let demo_only = Viewer::of(&user).demo_only();
+    Ok(state
+        .events
+        .stream(move |event| !demo_only || event.from_demo))
 }
