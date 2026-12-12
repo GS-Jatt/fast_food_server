@@ -8,7 +8,7 @@ use axum::{
 use std::sync::Arc;
 
 use fast_food_server::{app, features::auth::token::JwtKeys, shared::state::AppState};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use tower::ServiceExt;
 
@@ -76,4 +76,35 @@ pub async fn item_id(pool: &PgPool, name: &str) -> i32 {
         .fetch_one(pool)
         .await
         .unwrap()
+}
+
+/// Valid delivery details for placing an order.
+pub fn delivery() -> Value {
+    json!({
+        "deliveryName": "Asha Rao",
+        "phone": "+91 98765-43210",
+        "address": "12 MG Road, Bengaluru",
+        "note": "Ring twice"
+    })
+}
+
+/// Replaces the caller's bill with `items`.
+pub async fn fill_cart(app: &Router, token: &str, items: Value) {
+    let (status, body) = call(
+        app,
+        "PUT",
+        "/api/v1/cart",
+        Some(token),
+        Some(json!({ "items": items })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
+}
+
+/// Fills the bill with `items`, places the order and returns its id.
+pub async fn place(app: &Router, token: &str, items: Value) -> String {
+    fill_cart(app, token, items).await;
+    let (status, order) = call(app, "POST", "/api/v1/orders", Some(token), Some(delivery())).await;
+    assert_eq!(status, StatusCode::CREATED, "{order}");
+    order["id"].as_str().unwrap().to_owned()
 }

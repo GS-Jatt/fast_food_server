@@ -4,7 +4,7 @@ mod repository;
 
 use axum::{
     Router,
-    routing::{get, post},
+    routing::{get, patch, post},
 };
 
 use crate::shared::state::AppState;
@@ -17,4 +17,6 @@ pub fn routes() -> Router<AppState> {
         )
         .route("/orders/{id}", get(handlers::get_order))
         .route("/orders/{id}/reorder", post(handlers::reorder))
+        .route("/admin/orders", get(handlers::kitchen_orders))
+        .route("/admin/orders/{id}/status", patch(handlers::update_status))
 }

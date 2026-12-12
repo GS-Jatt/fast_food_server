@@ -1,7 +1,11 @@
+use std::collections::HashMap;
+
 use sqlx::{PgExecutor, PgPool};
 use uuid::Uuid;
 
-use super::model::{DeliveryDetails, OrderDto, OrderItemDto, OrderSummaryDto, ReorderLine};
+use super::model::{
+    DeliveryDetails, OrderDto, OrderItemDto, OrderStatus, OrderSummaryDto, ReorderLine, Viewer,
+};
 use crate::features::cart::model::CartLine;
 
 /// Newest orders shown in a customer's history.
@@ -93,28 +97,126 @@ pub async fn list_summaries(db: &PgPool, user_id: Uuid) -> sqlx::Result<Vec<Orde
     .await
 }
 
-/// The order with its items, only if it belongs to `user_id`.
-pub async fn find_order(db: &PgPool, user_id: Uuid, id: Uuid) -> sqlx::Result<Option<OrderDto>> {
-    let order: Option<OrderDto> = sqlx::query_as(
-        "SELECT id, status, total_paise, created_at, delivery_name, phone, address, note
-         FROM orders WHERE id = $1 AND user_id = $2",
-    )
-    .bind(id)
-    .bind(user_id)
-    .fetch_optional(db)
-    .await?;
+/// Columns of `OrderDto`, read from `orders o` joined to its `users u`.
+const ORDER_COLUMNS: &str =
+    "o.id, o.status, o.total_paise, o.created_at, o.delivery_name, o.phone, o.address, o.note";
 
+/// Most orders the kitchen board shows at once.
+const BOARD_LIMIT: i64 = 200;
+
+/// The order with its items, if `viewer` may read it.
+pub async fn find_order(db: &PgPool, viewer: Viewer, id: Uuid) -> sqlx::Result<Option<OrderDto>> {
+    let sql = format!(
+        "SELECT {ORDER_COLUMNS}
+         FROM orders o JOIN users u ON u.id = o.user_id
+         WHERE o.id = $1
+           AND ($2::uuid IS NULL OR o.user_id = $2)
+           AND (NOT $3 OR u.is_demo)"
+    );
+    let order: Option<OrderDto> = sqlx::query_as(&sql)
+        .bind(id)
+        .bind(viewer.owner())
+        .bind(viewer.demo_only())
+        .fetch_optional(db)
+        .await?;
     let Some(mut order) = order else {
         return Ok(None);
     };
-    order.items = sqlx::query_as::<_, OrderItemDto>(
-        "SELECT menu_item_id, name, unit_price_paise, quantity,
+    order.items = items_by_order(db, &[id])
+        .await?
+        .remove(&id)
+        .unwrap_or_default();
+    Ok(Some(order))
+}
+
+/// The kitchen board: orders still in progress plus those finished in the
+/// last day, newest first, optionally one status only.
+pub async fn list_board(
+    db: &PgPool,
+    demo_only: bool,
+    status: Option<OrderStatus>,
+) -> sqlx::Result<Vec<OrderDto>> {
+    let active: Vec<&str> = OrderStatus::active()
+        .into_iter()
+        .map(OrderStatus::as_str)
+        .collect();
+    let sql = format!(
+        "SELECT {ORDER_COLUMNS}
+         FROM orders o JOIN users u ON u.id = o.user_id
+         WHERE (NOT $1 OR u.is_demo)
+           AND ($2::text IS NULL OR o.status = $2)
+           AND (o.status = ANY($3) OR o.updated_at > now() - interval '24 hours')
+         ORDER BY o.created_at DESC, o.id
+         LIMIT $4"
+    );
+    let mut orders: Vec<OrderDto> = sqlx::query_as(&sql)
+        .bind(demo_only)
+        .bind(status.map(OrderStatus::as_str))
+        .bind(active)
+        .bind(BOARD_LIMIT)
+        .fetch_all(db)
+        .await?;
+
+    let ids: Vec<Uuid> = orders.iter().map(|order| order.id).collect();
+    let mut items = items_by_order(db, &ids).await?;
+    for order in &mut orders {
+        order.items = items.remove(&order.id).unwrap_or_default();
+    }
+    Ok(orders)
+}
+
+#[derive(sqlx::FromRow)]
+struct OrderItemRow {
+    order_id: Uuid,
+    #[sqlx(flatten)]
+    item: OrderItemDto,
+}
+
+/// Items of every order in `ids`, in bill order, in one round trip.
+async fn items_by_order(
+    db: &PgPool,
+    ids: &[Uuid],
+) -> sqlx::Result<HashMap<Uuid, Vec<OrderItemDto>>> {
+    let rows: Vec<OrderItemRow> = sqlx::query_as(
+        "SELECT order_id, menu_item_id, name, unit_price_paise, quantity,
                 unit_price_paise * quantity AS line_total_paise
-         FROM order_items WHERE order_id = $1
-         ORDER BY line_number",
+         FROM order_items WHERE order_id = ANY($1)
+         ORDER BY order_id, line_number",
     )
-    .bind(id)
+    .bind(ids)
     .fetch_all(db)
     .await?;
-    Ok(Some(order))
+    let mut by_order: HashMap<Uuid, Vec<OrderItemDto>> = HashMap::new();
+    for row in rows {
+        by_order.entry(row.order_id).or_default().push(row.item);
+    }
+    Ok(by_order)
+}
+
+/// Moves the order to `target` only if it is in one of `from`, in a single
+/// conditional statement, so of two staff moving the same order at once
+/// exactly one succeeds. `None` when nothing moved: the order is missing,
+/// hidden from demo staff, or already elsewhere.
+pub async fn set_status(
+    db: &PgPool,
+    id: Uuid,
+    target: OrderStatus,
+    from: &[OrderStatus],
+    demo_only: bool,
+) -> sqlx::Result<Option<Uuid>> {
+    let from: Vec<&str> = from.iter().map(|status| status.as_str()).collect();
+    sqlx::query_scalar(
+        "UPDATE orders o SET status = $2, updated_at = now()
+         FROM users u
+         WHERE o.id = $1 AND u.id = o.user_id
+           AND o.status = ANY($3)
+           AND (NOT $4 OR u.is_demo)
+         RETURNING o.id",
+    )
+    .bind(id)
+    .bind(target.as_str())
+    .bind(from)
+    .bind(demo_only)
+    .fetch_optional(db)
+    .await
 }

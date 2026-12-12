@@ -1,30 +1,9 @@
 mod common;
 
 use axum::http::StatusCode;
-use common::{app, call, item_id, signup};
+use common::{app, call, delivery, fill_cart, item_id, place, signup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
-
-fn delivery() -> Value {
-    json!({
-        "deliveryName": "Asha Rao",
-        "phone": "+91 98765-43210",
-        "address": "12 MG Road, Bengaluru",
-        "note": "Ring twice"
-    })
-}
-
-async fn fill_cart(app: &axum::Router, token: &str, items: Value) {
-    let (status, body) = call(
-        app,
-        "PUT",
-        "/api/v1/cart",
-        Some(token),
-        Some(json!({ "items": items })),
-    )
-    .await;
-    assert_eq!(status, StatusCode::OK, "{body}");
-}
 
 #[sqlx::test]
 async fn place_order_uses_server_prices_and_clears_cart(pool: PgPool) {
@@ -352,14 +331,6 @@ async fn price_change_after_order_keeps_history(pool: PgPool) {
     assert_eq!(detail["items"][0]["unitPricePaise"], 24900);
     assert_eq!(detail["items"][0]["name"], "Margherita");
     assert_eq!(detail["totalPaise"], 24900);
-}
-
-/// Fills the bill with `items`, places the order and returns its id.
-async fn place(app: &axum::Router, token: &str, items: Value) -> String {
-    fill_cart(app, token, items).await;
-    let (status, order) = call(app, "POST", "/api/v1/orders", Some(token), Some(delivery())).await;
-    assert_eq!(status, StatusCode::CREATED, "{order}");
-    order["id"].as_str().unwrap().to_owned()
 }
 
 async fn reorder(app: &axum::Router, token: &str, order_id: &str) -> (StatusCode, Value) {

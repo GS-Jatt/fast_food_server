@@ -3,7 +3,10 @@ use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 
 use crate::{
-    features::cart::model::{CartDto, CartEntry, MAX_LINES, MAX_QUANTITY},
+    features::{
+        auth::model::{Role, UserDto},
+        cart::model::{CartDto, CartEntry, MAX_LINES, MAX_QUANTITY},
+    },
     shared::error::{AppError, AppResult},
 };
 
@@ -81,6 +84,127 @@ fn is_valid_phone(phone: &str) -> bool {
         .collect();
     digits.chars().all(|c| c.is_ascii_digit())
         && (PHONE_MIN_DIGITS..=PHONE_MAX_DIGITS).contains(&digits.len())
+}
+
+/// Where an order is. Staff move it one step at a time and can cancel it
+/// until it leaves the kitchen.
+#[derive(Serialize, Deserialize, Clone, Copy, Debug, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum OrderStatus {
+    Placed,
+    Accepted,
+    Preparing,
+    OutForDelivery,
+    Delivered,
+    Cancelled,
+}
+
+impl OrderStatus {
+    pub const ALL: [OrderStatus; 6] = [
+        OrderStatus::Placed,
+        OrderStatus::Accepted,
+        OrderStatus::Preparing,
+        OrderStatus::OutForDelivery,
+        OrderStatus::Delivered,
+        OrderStatus::Cancelled,
+    ];
+
+    /// The value stored in `orders.status`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            OrderStatus::Placed => "placed",
+            OrderStatus::Accepted => "accepted",
+            OrderStatus::Preparing => "preparing",
+            OrderStatus::OutForDelivery => "out_for_delivery",
+            OrderStatus::Delivered => "delivered",
+            OrderStatus::Cancelled => "cancelled",
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|status| status.as_str() == text)
+    }
+
+    /// The step after this one; `None` once delivered or cancelled.
+    pub fn next(self) -> Option<Self> {
+        match self {
+            OrderStatus::Placed => Some(OrderStatus::Accepted),
+            OrderStatus::Accepted => Some(OrderStatus::Preparing),
+            OrderStatus::Preparing => Some(OrderStatus::OutForDelivery),
+            OrderStatus::OutForDelivery => Some(OrderStatus::Delivered),
+            OrderStatus::Delivered | OrderStatus::Cancelled => None,
+        }
+    }
+
+    /// Cancelling is allowed until the order leaves the kitchen.
+    pub fn can_cancel(self) -> bool {
+        matches!(
+            self,
+            OrderStatus::Placed | OrderStatus::Accepted | OrderStatus::Preparing
+        )
+    }
+
+    /// The statuses an order must be in to move to `self`. Empty for `placed`,
+    /// which nothing moves back to.
+    pub fn allowed_previous(self) -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|from| {
+                from.next() == Some(self) || (self == OrderStatus::Cancelled && from.can_cancel())
+            })
+            .collect()
+    }
+
+    /// Statuses that still need the kitchen; these stay on the board however
+    /// old they are.
+    pub fn active() -> Vec<Self> {
+        Self::ALL
+            .into_iter()
+            .filter(|status| status.next().is_some())
+            .collect()
+    }
+}
+
+#[derive(Deserialize)]
+pub struct StatusUpdate {
+    pub status: OrderStatus,
+}
+
+#[derive(Deserialize)]
+pub struct BoardQuery {
+    pub status: Option<String>,
+}
+
+/// Whose orders a caller may read. Demo staff are open to anyone, so they see
+/// only orders placed by demo accounts, never a real customer's details.
+#[derive(Clone, Copy)]
+pub enum Viewer {
+    Owner(Uuid),
+    Staff { demo_only: bool },
+}
+
+impl Viewer {
+    pub fn of(user: &UserDto) -> Self {
+        match user.role {
+            Role::Staff => Viewer::Staff {
+                demo_only: user.is_demo,
+            },
+            Role::Customer => Viewer::Owner(user.id),
+        }
+    }
+
+    /// Only this user's orders; `None` for staff.
+    pub fn owner(self) -> Option<Uuid> {
+        match self {
+            Viewer::Owner(id) => Some(id),
+            Viewer::Staff { .. } => None,
+        }
+    }
+
+    /// Only orders placed by demo accounts.
+    pub fn demo_only(self) -> bool {
+        matches!(self, Viewer::Staff { demo_only: true })
+    }
 }
 
 #[derive(Serialize, sqlx::FromRow)]
@@ -195,6 +319,22 @@ mod tests {
             "existing line still merges"
         );
         assert_eq!(skipped, ["Dish 999"]);
+    }
+
+    #[test]
+    fn statuses_move_forward_or_cancel() {
+        use OrderStatus::*;
+        assert_eq!(Accepted.allowed_previous(), [Placed]);
+        assert_eq!(Delivered.allowed_previous(), [OutForDelivery]);
+        assert_eq!(Cancelled.allowed_previous(), [Placed, Accepted, Preparing]);
+        assert!(Placed.allowed_previous().is_empty());
+        assert_eq!(active(), [Placed, Accepted, Preparing, OutForDelivery]);
+        assert_eq!(OrderStatus::parse("out_for_delivery"), Some(OutForDelivery));
+        assert_eq!(OrderStatus::parse("eaten"), None);
+    }
+
+    fn active() -> Vec<OrderStatus> {
+        OrderStatus::active()
     }
 
     #[test]
