@@ -15,7 +15,8 @@ the new API.
    - Environment:
      - `DATABASE_URL`: the Neon **direct** (non-pooled) connection string, with `sslmode=require`
      - `JWT_SECRET`: `openssl rand -hex 32` (at least 32 bytes; changing it logs everyone out)
-     - `ALLOWED_ORIGINS`: `https://fast-order.vercel.app`
+     - `ALLOWED_ORIGINS`: `https://fast-order.vercel.app` (required; exact origin, no trailing
+       slash; comma-separate several. The server refuses to start without it)
      - `RUST_LOG`: `info`
    - `PORT` is set by Render; the server reads it.
 4. **Deploy the API**, then check `https://<render-host>/api/v1/categories`.
