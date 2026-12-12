@@ -28,8 +28,8 @@ pub async fn insert_order(
     .await
 }
 
-/// Copies each line's name and current price into the order, in one round
-/// trip.
+/// Copies each line's name and current price into the order, numbered in bill
+/// order, in one round trip.
 pub async fn insert_items(
     db: impl PgExecutor<'_>,
     order_id: Uuid,
@@ -40,8 +40,10 @@ pub async fn insert_items(
     let prices: Vec<i32> = lines.iter().map(|l| l.unit_price_paise).collect();
     let quantities: Vec<i32> = lines.iter().map(|l| l.quantity).collect();
     sqlx::query(
-        "INSERT INTO order_items (order_id, menu_item_id, name, unit_price_paise, quantity)
-         SELECT $1, * FROM unnest($2::int[], $3::text[], $4::int[], $5::int[])",
+        "INSERT INTO order_items (order_id, menu_item_id, name, unit_price_paise, quantity, line_number)
+         SELECT $1, line.menu_item_id, line.name, line.unit_price_paise, line.quantity, line.line_number
+         FROM unnest($2::int[], $3::text[], $4::int[], $5::int[])
+              WITH ORDINALITY AS line (menu_item_id, name, unit_price_paise, quantity, line_number)",
     )
     .bind(order_id)
     .bind(ids)
@@ -87,7 +89,7 @@ pub async fn find_order(db: &PgPool, user_id: Uuid, id: Uuid) -> sqlx::Result<Op
         "SELECT menu_item_id, name, unit_price_paise, quantity,
                 unit_price_paise * quantity AS line_total_paise
          FROM order_items WHERE order_id = $1
-         ORDER BY name",
+         ORDER BY line_number",
     )
     .bind(id)
     .fetch_all(db)

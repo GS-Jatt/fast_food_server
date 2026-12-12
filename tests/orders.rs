@@ -60,11 +60,11 @@ async fn place_order_uses_server_prices_and_clears_cart(pool: PgPool) {
     let names: Vec<&str> = items.iter().map(|i| i["name"].as_str().unwrap()).collect();
     assert_eq!(
         names,
-        ["Mango Lassi", "Margherita"],
-        "items are sorted by name"
+        ["Margherita", "Mango Lassi"],
+        "items keep the order they had on the bill"
     );
-    assert_eq!(items[1]["quantity"], 2);
-    assert_eq!(items[1]["lineTotalPaise"], 49800);
+    assert_eq!(items[0]["quantity"], 2);
+    assert_eq!(items[0]["lineTotalPaise"], 49800);
 
     let (_, cart) = call(&app, "GET", "/api/v1/cart", Some(&token), None).await;
     assert_eq!(cart["items"], json!([]));
