@@ -2,7 +2,7 @@ use sqlx::PgPool;
 
 use super::model::{CategoryDto, MenuItemDto};
 
-const MENU_ITEM_COLUMNS: &str = "m.id, m.category_id, m.name, m.description, m.price_paise, \
+pub(crate) const MENU_ITEM_COLUMNS: &str = "m.id, m.category_id, m.name, m.description, m.price_paise, \
      m.image_url, m.ingredients, m.is_veg, m.sold_out";
 
 pub async fn list_categories(db: &PgPool) -> sqlx::Result<Vec<CategoryDto>> {

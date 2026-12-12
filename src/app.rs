@@ -6,7 +6,7 @@ use axum::{
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 use crate::{
-    features::{auth, cart, menu, orders},
+    features::{auth, cart, favorites, menu, orders},
     shared::state::AppState,
 };
 
@@ -25,6 +25,7 @@ pub fn router(state: AppState, allowed_origins: Vec<HeaderValue>) -> Router {
     let api = Router::new()
         .merge(auth::routes())
         .merge(cart::routes())
+        .merge(favorites::routes())
         .merge(menu::routes())
         .merge(orders::routes());
 
