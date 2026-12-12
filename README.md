@@ -49,7 +49,7 @@ All bodies are JSON with camelCase fields. Money is integer paise (`24900` = ₹
 | PUT, DELETE | `/favorites/{menuItemId}` | user | save or unsave a dish; both are idempotent (204) |
 | POST | `/orders/{id}/reorder` | owner | adds the order's available dishes to the cart → `{cart, added, skipped}` |
 | GET | `/orders/{id}/events` | owner, staff | Server-Sent Events: `status_changed` on every step |
-| GET | `/admin/orders?status=` | staff | active orders plus the last 24 h, oldest first (max 200) |
+| GET | `/admin/orders?status=` | staff | active orders oldest first, then orders finished in the last 24 h (max 200 in all) |
 | PATCH | `/admin/orders/{id}/status` | staff | `{status}`; only the next step or `cancelled` → 409 otherwise |
 | GET | `/admin/events` | staff | Server-Sent Events: `order_placed` and `status_changed` for the kitchen board |
 | GET, POST | `/admin/menu` | staff | every live dish; POST adds one (201) |

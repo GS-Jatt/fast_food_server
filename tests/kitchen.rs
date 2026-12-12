@@ -206,7 +206,11 @@ async fn real_staff_see_all_orders(pool: PgPool) {
     let demo_order = one_margherita(&app, &pool, &demo_customer).await;
 
     let ids = board_ids(&app, &staff).await;
-    assert_eq!(ids, [demo_order, real_order], "newest first");
+    assert_eq!(
+        ids,
+        [real_order, demo_order],
+        "waiting orders, oldest first"
+    );
 }
 
 #[sqlx::test]
@@ -270,5 +274,35 @@ async fn finished_orders_leave_the_board_after_a_day(pool: PgPool) {
     assert!(
         ids.contains(&fresh_delivered),
         "finished today: still shown"
+    );
+}
+
+#[sqlx::test]
+async fn waiting_orders_stay_on_a_full_board(pool: PgPool) {
+    let app = app(pool.clone());
+    let customer = demo(&app, "customer").await;
+    let staff = demo(&app, "staff").await;
+    let waiting = one_margherita(&app, &pool, &customer).await;
+    sqlx::query("UPDATE orders SET created_at = now() - interval '1 hour' WHERE id = $1::uuid")
+        .bind(&waiting)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // 200 newer orders finished today: enough to fill the board's cap.
+    sqlx::query(
+        "INSERT INTO orders (user_id, status, total_paise, delivery_name, phone, address)
+         SELECT user_id, 'delivered', total_paise, delivery_name, phone, address
+         FROM orders, generate_series(1, 200)
+         WHERE id = $1::uuid",
+    )
+    .bind(&waiting)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let ids = board_ids(&app, &staff).await;
+    assert!(
+        ids.contains(&waiting),
+        "an order still waiting is never pushed off by finished ones"
     );
 }

@@ -130,8 +130,10 @@ pub async fn find_order(db: &PgPool, viewer: Viewer, id: Uuid) -> sqlx::Result<O
     Ok(Some(order))
 }
 
-/// The kitchen board: orders still in progress plus those finished in the
-/// last day, newest first, optionally one status only.
+/// The kitchen board: orders still in progress, oldest first, then those
+/// finished in the last day, newest first; optionally one status only.
+/// Finished orders fill whatever the cap leaves, so they never push a
+/// waiting order off the board.
 pub async fn list_board(
     db: &PgPool,
     demo_only: bool,
@@ -147,7 +149,9 @@ pub async fn list_board(
          WHERE (NOT $1 OR u.is_demo)
            AND ($2::text IS NULL OR o.status = $2)
            AND (o.status = ANY($3) OR o.updated_at > now() - interval '24 hours')
-         ORDER BY o.created_at DESC, o.id
+         ORDER BY o.status = ANY($3) DESC,
+                  CASE WHEN o.status = ANY($3) THEN o.created_at END,
+                  o.created_at DESC, o.id
          LIMIT $4"
     );
     let mut orders: Vec<OrderDto> = sqlx::query_as(&sql)
