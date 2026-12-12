@@ -1,73 +1,37 @@
-use std::env;
-
-use crate::{
-    auth::{
-        login::{login, login_with_id},
-        signup::signup,
-    },
-    cart::{get_cart, update_cart},
-    menu::get_menu,
-    order::{add_order, get_orders},
+use fast_food_server::{
+    app,
+    shared::{config::Config, state::AppState},
 };
-
-use axum::{
-    Json, Router,
-    extract::State,
-    http::{HeaderValue, Method, StatusCode},
-    routing::{get, post},
-};
-use dotenvy::dotenv;
 use sqlx::postgres::PgPoolOptions;
-use tower_http::cors::{Any, CorsLayer};
-
-pub mod auth {
-    pub mod login;
-    pub mod signup;
-}
-mod cart;
-pub mod menu;
-mod order;
-mod types;
+use tracing_subscriber::EnvFilter;
 
 #[tokio::main]
 async fn main() {
-    dotenv().ok();
+    dotenvy::dotenv().ok();
+    tracing_subscriber::fmt()
+        .with_env_filter(
+            EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")),
+        )
+        .init();
 
-    let cors_layer = CorsLayer::new()
-        .allow_origin(
-            "https://fast-order.vercel.app"
-                .parse::<HeaderValue>()
-                .unwrap(),
-        ) // Allows requests from any origin (use with caution for public APIs)
-        .allow_methods([Method::GET, Method::POST, Method::PUT]) // Allowed HTTP methods
-        .allow_headers(Any); // Allows any headers
+    let config = Config::from_env().unwrap_or_else(|err| panic!("invalid config: {err}"));
 
-    let database_url = env::var("DATABASE_URL").expect("Database url");
-
-    // connect to database
     let db = PgPoolOptions::new()
-        .max_connections(500)
-        .connect(&database_url)
+        .max_connections(config.db_max_connections)
+        .connect(&config.database_url)
         .await
-        .expect("can't connect to database");
+        .expect("cannot connect to database");
 
-    let app = Router::new()
-        .route("/", get(root))
-        .route("/login", post(login))
-        .route("/signup", post(signup))
-        .route("/login/{id}", get(login_with_id))
-        .route("/menu", get(get_menu))
-        .route("/cart/{id}", get(get_cart).put(update_cart))
-        .route("/order/{id}", get(get_orders).put(add_order))
-        .layer(cors_layer)
-        .with_state(db);
+    sqlx::migrate!()
+        .run(&db)
+        .await
+        .expect("database migrations failed");
 
-    // run our app with hyper, listening globally on port 3000
-    let listener = tokio::net::TcpListener::bind("0.0.0.0:8080").await.unwrap();
-    println!("server on http://{}", listener.local_addr().unwrap());
-    axum::serve(listener, app).await.unwrap();
-}
+    let app = app::router(AppState { db }, config.allowed_origins);
 
-async fn root() -> &'static str {
-    "hello, it fast food server"
+    let listener = tokio::net::TcpListener::bind(("0.0.0.0", config.port))
+        .await
+        .expect("cannot bind port");
+    tracing::info!("listening on {}", listener.local_addr().unwrap());
+    axum::serve(listener, app).await.expect("server error");
 }
