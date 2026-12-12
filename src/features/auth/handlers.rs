@@ -2,7 +2,7 @@ use axum::{Json, extract::State, http::StatusCode};
 
 use super::{
     extract::AuthUser,
-    model::{AuthResponse, LoginRequest, SignupRequest, UserDto},
+    model::{AuthResponse, DemoRequest, LoginRequest, SignupRequest, UserDto},
     password, repository,
 };
 use crate::shared::{
@@ -47,6 +47,25 @@ pub async fn login(
     let user = user.ok_or(AppError::InvalidCredentials)?;
     let token = state.jwt.issue(user.id, user.role)?;
     Ok(Json(AuthResponse { token, user }))
+}
+
+/// How many demo accounts may be made per hour, across all visitors, so the
+/// open endpoint can't flood the users table.
+const DEMO_USERS_PER_HOUR: i64 = 300;
+
+/// Signs the visitor in as a fresh temporary customer or staff member.
+pub async fn demo(
+    State(state): State<AppState>,
+    AppJson(request): AppJson<DemoRequest>,
+) -> AppResult<(StatusCode, Json<AuthResponse>)> {
+    if repository::count_recent_demo_users(&state.db).await? >= DEMO_USERS_PER_HOUR {
+        return Err(AppError::TooManyRequests(
+            "the demo is busy, try again in a few minutes".to_owned(),
+        ));
+    }
+    let user = repository::insert_demo_user(&state.db, request.role).await?;
+    let token = state.jwt.issue(user.id, user.role)?;
+    Ok((StatusCode::CREATED, Json(AuthResponse { token, user })))
 }
 
 pub async fn me(AuthUser(user): AuthUser) -> Json<UserDto> {

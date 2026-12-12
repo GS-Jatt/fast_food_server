@@ -48,6 +48,8 @@ pub struct UserDto {
     pub email: String,
     #[sqlx(try_from = "String")]
     pub role: Role,
+    /// A temporary account from the demo buttons, purged after a day.
+    pub is_demo: bool,
 }
 
 #[derive(Serialize)]
@@ -61,6 +63,11 @@ pub struct SignupRequest {
     pub name: String,
     pub email: String,
     pub password: String,
+}
+
+#[derive(Deserialize)]
+pub struct DemoRequest {
+    pub role: Role,
 }
 
 #[derive(Deserialize)]

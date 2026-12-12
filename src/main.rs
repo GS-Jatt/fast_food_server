@@ -3,7 +3,7 @@ use std::sync::Arc;
 use fast_food_server::{
     app,
     features::auth::token::JwtKeys,
-    shared::{config::Config, state::AppState},
+    shared::{config::Config, jobs, state::AppState},
 };
 use sqlx::postgres::PgPoolOptions;
 use tracing_subscriber::EnvFilter;
@@ -29,6 +29,8 @@ async fn main() {
         .run(&db)
         .await
         .expect("database migrations failed");
+
+    jobs::spawn(db.clone());
 
     let jwt = JwtKeys::new(config.jwt_secret.as_bytes())
         .unwrap_or_else(|err| panic!("invalid JWT_SECRET: {err}"));

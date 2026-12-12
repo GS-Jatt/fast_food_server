@@ -12,8 +12,10 @@ pub enum AppError {
     BadRequest(String),
     Unauthorized,
     InvalidCredentials,
+    Forbidden,
     NotFound,
     Conflict(String),
+    TooManyRequests(String),
     Internal(String),
 }
 
@@ -37,8 +39,10 @@ impl IntoResponse for AppError {
                 StatusCode::UNAUTHORIZED,
                 "invalid email or password".to_owned(),
             ),
+            AppError::Forbidden => (StatusCode::FORBIDDEN, "forbidden".to_owned()),
             AppError::NotFound => (StatusCode::NOT_FOUND, "not found".to_owned()),
             AppError::Conflict(msg) => (StatusCode::CONFLICT, msg),
+            AppError::TooManyRequests(msg) => (StatusCode::TOO_MANY_REQUESTS, msg),
             AppError::Internal(detail) => {
                 tracing::error!(%detail, "internal error");
                 (

@@ -3,7 +3,10 @@ use axum::{
     http::{header, request::Parts},
 };
 
-use super::{model::UserDto, repository};
+use super::{
+    model::{Role, UserDto},
+    repository,
+};
 use crate::shared::{
     error::{AppError, AppResult},
     state::AppState,
@@ -29,5 +32,20 @@ impl FromRequestParts<AppState> for AuthUser {
             .await?
             .ok_or(AppError::Unauthorized)?;
         Ok(AuthUser(user))
+    }
+}
+
+/// A signed-in staff member: 401 without a valid token, 403 for a customer.
+pub struct Staff(pub UserDto);
+
+impl FromRequestParts<AppState> for Staff {
+    type Rejection = AppError;
+
+    async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
+        let AuthUser(user) = AuthUser::from_request_parts(parts, state).await?;
+        if user.role != Role::Staff {
+            return Err(AppError::Forbidden);
+        }
+        Ok(Staff(user))
     }
 }
