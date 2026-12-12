@@ -6,7 +6,7 @@ use axum::{
 use tower_http::{cors::CorsLayer, trace::TraceLayer};
 
 use crate::{
-    features::{auth, menu},
+    features::{auth, cart, menu, orders},
     shared::state::AppState,
 };
 
@@ -22,7 +22,11 @@ pub fn router(state: AppState, allowed_origins: Vec<HeaderValue>) -> Router {
         ])
         .allow_headers([header::AUTHORIZATION, header::CONTENT_TYPE]);
 
-    let api = Router::new().merge(auth::routes()).merge(menu::routes());
+    let api = Router::new()
+        .merge(auth::routes())
+        .merge(cart::routes())
+        .merge(menu::routes())
+        .merge(orders::routes());
 
     Router::new()
         .route("/", get(|| async { "fast order api" }))

@@ -68,3 +68,12 @@ pub async fn signup(app: &Router, email: &str) -> (String, Value) {
         body["user"].clone(),
     )
 }
+
+/// Id of a seeded menu item by name.
+pub async fn item_id(pool: &PgPool, name: &str) -> i32 {
+    sqlx::query_scalar("SELECT id FROM menu_items WHERE name = $1")
+        .bind(name)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
