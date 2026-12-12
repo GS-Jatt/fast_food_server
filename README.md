@@ -43,23 +43,40 @@ All bodies are JSON with camelCase fields. Money is integer paise (`24900` = ₹
 | GET | `/menu/{id}` | — | |
 | GET, PUT | `/cart` | user | PUT replaces the cart: `{items: [{menuItemId, quantity}]}` |
 | GET, POST | `/orders` | user | POST `{deliveryName, phone, address, note?}` places the cart |
-| GET | `/orders/{id}` | owner | another user's order is 404 |
+| GET | `/orders/{id}` | owner, staff | another user's order is 404 |
+| POST | `/auth/demo` | — | `{role: "customer" \| "staff"}` → 201 `{token, user}`; a temporary demo account |
+| GET | `/favorites` | user | the user's saved dishes |
+| PUT, DELETE | `/favorites/{menuItemId}` | user | save or unsave a dish; both are idempotent (204) |
+| POST | `/orders/{id}/reorder` | owner | adds the order's available dishes to the cart → `{cart, added, skipped}` |
+| GET | `/orders/{id}/events` | owner, staff | Server-Sent Events: `status_changed` on every step |
+| GET | `/admin/orders?status=` | staff | active orders plus the last 24 h, oldest first (max 200) |
+| PATCH | `/admin/orders/{id}/status` | staff | `{status}`; only the next step or `cancelled` → 409 otherwise |
+| GET | `/admin/events` | staff | Server-Sent Events: `order_placed` and `status_changed` for the kitchen board |
+| GET, POST | `/admin/menu` | staff | every live dish; POST adds one (201) |
+| PATCH, DELETE | `/admin/menu/{id}` | staff | PATCH changes only the fields sent; DELETE removes the dish from the menu (204) |
 
-Auth is `Authorization: Bearer <token>` (HS256, 24 h).
+Auth is `Authorization: Bearer <token>` (HS256, 24 h). The two event streams also accept
+`?token=`, because the browser's `EventSource` cannot send headers. A stream that falls behind
+receives `resync` and should refetch.
+
+Demo staff see and change only orders placed by demo customers. Menu changes are public, and an
+hourly job puts the seed menu back (`menu_item_seeds`) and purges expired demo accounts.
 
 ## Architecture
 
-- `src/features/<feature>/`: one folder per feature (`auth`, `menu`, `cart`, `orders`), each with
+- `src/features/<feature>/`: one folder per feature (`auth`, `menu`, `cart`, `orders`, `favorites`), each with
   `mod.rs` (routes), `handlers.rs` (HTTP), `model.rs` (DTOs and validation), `repository.rs` (SQL).
 - `src/shared/`: config (validated at startup), `AppError` (the JSON error type), app state,
-  and the `AppJson` extractor.
+  the `AppJson` extractor, the order event bus (`events.rs`) and the hourly job (`jobs.rs`).
 - `migrations/`: sqlx migrations, embedded in the binary and applied at startup.
 - Passwords are hashed with argon2id. Prices are always read from `menu_items`, never from the
   client. Checkout locks the cart row, so a double submit creates one order.
 
 ## Known limits
 
-- Single instance: live updates (coming next) use an in-process channel.
+- Single instance: live updates use an in-process broadcast channel, so a second instance would
+  not see the first one's events. A client that falls behind gets a `resync` event and refetches.
+- The event streams take the token in the URL, so it can appear in proxy or access logs.
 - The web app keeps the token in `localStorage`, which is simpler than cross-site cookies between
   Vercel and Render, at the cost of exposure to XSS.
 
