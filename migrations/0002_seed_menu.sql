@@ -1,0 +1,39 @@
+-- Demo menu. Prices are integer paise (24900 = ₹249).
+INSERT INTO categories (name, sort_order) VALUES
+    ('Pizza', 1), ('Burgers', 2), ('Wraps', 3), ('Sides', 4), ('Drinks', 5), ('Desserts', 6);
+
+INSERT INTO menu_items (category_id, name, description, price_paise, image_url, ingredients, is_veg, sold_out)
+SELECT c.id, v.name, v.description, v.price_paise, v.image_url, v.ingredients, v.is_veg, v.sold_out
+FROM (VALUES
+    ('Pizza', 'Margherita', 'San Marzano tomato, fresh mozzarella and basil on a blistered crust.', 24900, 'https://images.unsplash.com/photo-1772494047915-79042d21eb09?w=800&q=80&auto=format&fit=crop', ARRAY['tomato', 'mozzarella', 'basil'], true, false),
+    ('Pizza', 'Farmhouse', 'Loaded with garden vegetables and a double layer of cheese.', 32900, 'https://images.unsplash.com/photo-1625401514458-6c8a5e7d55da?w=800&q=80&auto=format&fit=crop', ARRAY['tomato', 'mozzarella', 'capsicum', 'onion', 'mushroom', 'sweet corn'], true, false),
+    ('Pizza', 'Paneer Tikka Pizza', 'Tandoori-spiced paneer, onion and capsicum with mint drizzle.', 34900, 'https://images.unsplash.com/photo-1596458397260-255807e979f1?w=800&q=80&auto=format&fit=crop', ARRAY['paneer', 'mozzarella', 'onion', 'capsicum', 'mint chutney'], true, false),
+    ('Pizza', 'Pepperoni', 'Classic spicy pepperoni over tomato and mozzarella.', 37900, 'https://images.unsplash.com/photo-1534308983496-4fabb1a015ee?w=800&q=80&auto=format&fit=crop', ARRAY['tomato', 'mozzarella', 'pepperoni'], false, false),
+    ('Pizza', 'BBQ Chicken Pizza', 'Smoky barbecue chicken, red onion and coriander.', 39900, 'https://images.unsplash.com/photo-1652952561151-97e82f26c336?w=800&q=80&auto=format&fit=crop', ARRAY['bbq sauce', 'mozzarella', 'chicken', 'red onion', 'coriander'], false, false),
+    ('Pizza', 'Four Cheese', 'Mozzarella, cheddar, parmesan and gorgonzola.', 35900, 'https://images.unsplash.com/photo-1593504049359-74330189a345?w=800&q=80&auto=format&fit=crop', ARRAY['mozzarella', 'cheddar', 'parmesan', 'gorgonzola'], true, true),
+    ('Burgers', 'Classic Veg Burger', 'Crunchy vegetable patty, lettuce, tomato and house mayo.', 14900, 'https://images.unsplash.com/photo-1788601405384-c749fb2147f9?w=800&q=80&auto=format&fit=crop', ARRAY['veg patty', 'lettuce', 'tomato', 'mayonnaise'], true, false),
+    ('Burgers', 'Aloo Tikki Burger', 'Spiced potato tikki with tangy tomato chutney.', 9900, 'https://images.unsplash.com/photo-1660715683691-d1614d1dd361?w=800&q=80&auto=format&fit=crop', ARRAY['potato tikki', 'onion', 'tomato chutney'], true, false),
+    ('Burgers', 'Crispy Chicken Burger', 'Buttermilk fried chicken, slaw and pickles.', 19900, 'https://images.unsplash.com/photo-1637710847214-f91d99669e18?w=800&q=80&auto=format&fit=crop', ARRAY['fried chicken', 'coleslaw', 'pickles', 'brioche bun'], false, false),
+    ('Burgers', 'Double Smash Burger', 'Two smashed patties, cheddar, caramelised onion.', 27900, 'https://images.unsplash.com/photo-1607013251379-e6eecfffe234?w=800&q=80&auto=format&fit=crop', ARRAY['chicken patty', 'cheddar', 'caramelised onion', 'burger sauce'], false, false),
+    ('Burgers', 'Paneer Burger', 'Grilled paneer slab with makhani mayo.', 17900, 'https://images.unsplash.com/photo-1792143663878-974883a5c9b7?w=800&q=80&auto=format&fit=crop', ARRAY['paneer', 'lettuce', 'onion', 'makhani mayo'], true, false),
+    ('Wraps', 'Paneer Tikka Wrap', 'Char-grilled paneer tikka rolled with onions and mint.', 16900, 'https://images.unsplash.com/photo-1748955308143-5055af50bba6?w=800&q=80&auto=format&fit=crop', ARRAY['paneer', 'onion', 'mint chutney', 'flatbread'], true, false),
+    ('Wraps', 'Chicken Shawarma Wrap', 'Slow-roasted chicken, garlic toum and pickled veg.', 18900, 'https://images.unsplash.com/photo-1529006557810-274b9b2fc783?w=800&q=80&auto=format&fit=crop', ARRAY['chicken', 'garlic sauce', 'pickles', 'pita'], false, false),
+    ('Wraps', 'Falafel Wrap', 'Herby falafel, hummus, tahini and salad.', 15900, 'https://images.unsplash.com/photo-1788538397125-8fef2bf2af0b?w=800&q=80&auto=format&fit=crop', ARRAY['falafel', 'hummus', 'tahini', 'lettuce'], true, false),
+    ('Wraps', 'Egg Roll', 'Kolkata-style paratha roll with egg and onions.', 11900, 'https://images.unsplash.com/photo-1755090154723-668718b9cd83?w=800&q=80&auto=format&fit=crop', ARRAY['egg', 'paratha', 'onion', 'green chilli'], false, false),
+    ('Sides', 'French Fries', 'Golden, crisp and lightly salted.', 9900, 'https://images.unsplash.com/photo-1630384060421-cb20d0e0649d?w=800&q=80&auto=format&fit=crop', ARRAY['potato', 'salt'], true, false),
+    ('Sides', 'Peri Peri Fries', 'Fries tossed in fiery peri peri seasoning.', 11900, 'https://images.unsplash.com/photo-1639744091981-2f826321fae6?w=800&q=80&auto=format&fit=crop', ARRAY['potato', 'peri peri'], true, false),
+    ('Sides', 'Garlic Bread', 'Toasted baguette with garlic butter and mozzarella.', 12900, 'https://images.unsplash.com/photo-1556008531-57e6eefc7be4?w=800&q=80&auto=format&fit=crop', ARRAY['baguette', 'garlic butter', 'mozzarella'], true, false),
+    ('Sides', 'Chicken Wings', 'Six wings in a sticky hot sauce.', 22900, 'https://images.unsplash.com/photo-1567620832903-9fc6debc209f?w=800&q=80&auto=format&fit=crop', ARRAY['chicken wings', 'hot sauce'], false, false),
+    ('Sides', 'Onion Rings', 'Beer-batter style onion rings with dip.', 10900, 'https://images.unsplash.com/photo-1639024471283-03518883512d?w=800&q=80&auto=format&fit=crop', ARRAY['onion', 'batter', 'chipotle dip'], true, true),
+    ('Drinks', 'Cold Coffee', 'Thick, creamy and lightly sweet.', 12900, 'https://images.unsplash.com/photo-1517701550927-30cf4ba1dba5?w=800&q=80&auto=format&fit=crop', ARRAY['coffee', 'milk', 'ice cream'], true, false),
+    ('Drinks', 'Masala Chaas', 'Spiced buttermilk with roasted cumin.', 6900, 'https://images.unsplash.com/photo-1630409346699-79481a79db52?w=800&q=80&auto=format&fit=crop', ARRAY['buttermilk', 'cumin', 'mint'], true, false),
+    ('Drinks', 'Fresh Lime Soda', 'Sweet or salted, always fizzy.', 7900, 'https://images.unsplash.com/photo-1651993737174-6890c1daef5b?w=800&q=80&auto=format&fit=crop', ARRAY['lime', 'soda'], true, false),
+    ('Drinks', 'Mango Lassi', 'Alphonso mango blended with yoghurt.', 9900, 'https://images.unsplash.com/photo-1623065422902-30a2d299bbe4?w=800&q=80&auto=format&fit=crop', ARRAY['mango', 'yoghurt', 'cardamom'], true, false),
+    ('Drinks', 'Iced Tea', 'Lemon iced tea brewed in house.', 8900, 'https://images.unsplash.com/photo-1556679343-c7306c1976bc?w=800&q=80&auto=format&fit=crop', ARRAY['black tea', 'lemon'], true, false),
+    ('Desserts', 'Chocolate Brownie', 'Fudgy dark chocolate brownie.', 11900, 'https://images.unsplash.com/photo-1606313564200-e75d5e30476c?w=800&q=80&auto=format&fit=crop', ARRAY['dark chocolate', 'walnut'], true, false),
+    ('Desserts', 'Gulab Jamun', 'Two warm jamuns in rose syrup.', 7900, 'https://images.unsplash.com/photo-1593701461250-d7b22dfd3a77?w=800&q=80&auto=format&fit=crop', ARRAY['khoya', 'rose syrup'], true, false),
+    ('Desserts', 'Choco Lava Cake', 'Molten centre, served warm.', 12900, 'https://images.unsplash.com/photo-1617305855058-336d24456869?w=800&q=80&auto=format&fit=crop', ARRAY['chocolate', 'butter'], true, false),
+    ('Desserts', 'Kulfi', 'Malai kulfi with pistachio.', 8900, 'https://images.unsplash.com/photo-1741399106443-6e691136de55?w=800&q=80&auto=format&fit=crop', ARRAY['milk', 'pistachio', 'cardamom'], true, false),
+    ('Desserts', 'Blueberry Cheesecake', 'Baked cheesecake with blueberry compote.', 17900, 'https://images.unsplash.com/photo-1533134242443-d4fd215305ad?w=800&q=80&auto=format&fit=crop', ARRAY['cream cheese', 'blueberry', 'biscuit'], true, false)
+) AS v (category, name, description, price_paise, image_url, ingredients, is_veg, sold_out)
+JOIN categories c ON c.name = v.category;

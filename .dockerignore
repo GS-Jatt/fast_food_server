@@ -1,0 +1,9 @@
+target
+.git
+.jj
+.superpowers
+.env
+.env.*
+tests
+docker-compose.yml
+*.md
