@@ -1,3 +1,5 @@
+use std::time::SystemTime;
+
 use axum::{
     extract::{FromRequestParts, Query},
     http::{header, request::Parts},
@@ -7,6 +9,7 @@ use serde::Deserialize;
 use super::{
     model::{Role, UserDto},
     repository,
+    token::Claims,
 };
 use crate::shared::{
     error::{AppError, AppResult},
@@ -23,14 +26,19 @@ impl FromRequestParts<AppState> for AuthUser {
 
     async fn from_request_parts(parts: &mut Parts, state: &AppState) -> AppResult<Self> {
         let token = bearer(parts).ok_or(AppError::Unauthorized)?;
-        Ok(AuthUser(user_for_token(state, token).await?))
+        let claims = state.jwt.verify(token)?;
+        Ok(AuthUser(user_for_claims(state, &claims).await?))
     }
 }
 
 /// Like `AuthUser`, but also accepts `?token=`, because a browser
 /// `EventSource` cannot send headers. Use only on event streams: a token in a
 /// URL can end up in proxy logs.
-pub struct TokenUser(pub UserDto);
+pub struct TokenUser {
+    pub user: UserDto,
+    /// When the token expires; a stream opened with it must end by then.
+    pub expires_at: SystemTime,
+}
 
 #[derive(Deserialize)]
 struct TokenQuery {
@@ -48,7 +56,11 @@ impl FromRequestParts<AppState> for TokenUser {
                 .and_then(|Query(query)| query.token)
                 .ok_or(AppError::Unauthorized)?,
         };
-        Ok(TokenUser(user_for_token(state, &token).await?))
+        let claims = state.jwt.verify(&token)?;
+        Ok(TokenUser {
+            user: user_for_claims(state, &claims).await?,
+            expires_at: claims.expires_at(),
+        })
     }
 }
 
@@ -60,10 +72,9 @@ fn bearer(parts: &Parts) -> Option<&str> {
         .and_then(|value| value.strip_prefix("Bearer "))
 }
 
-/// The user a token was issued to; the row is read fresh, so a deleted
-/// account or changed role takes effect immediately.
-async fn user_for_token(state: &AppState, token: &str) -> AppResult<UserDto> {
-    let claims = state.jwt.verify(token)?;
+/// The user a verified token was issued to; the row is read fresh, so a
+/// deleted account or changed role takes effect immediately.
+async fn user_for_claims(state: &AppState, claims: &Claims) -> AppResult<UserDto> {
     repository::find_user(&state.db, claims.sub)
         .await?
         .ok_or(AppError::Unauthorized)

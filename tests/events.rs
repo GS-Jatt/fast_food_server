@@ -7,7 +7,9 @@ use axum::{
     body::{Body, BodyDataStream},
     http::{Request, StatusCode, header},
 };
-use common::{app, call, item_id, place, signup};
+use chrono::Utc;
+use common::{TEST_JWT_SECRET, app, call, item_id, place, real_staff, signup};
+use fast_food_server::features::auth::token::JwtKeys;
 use serde_json::json;
 use sqlx::PgPool;
 use tokio_stream::StreamExt;
@@ -68,6 +70,46 @@ async fn next_frame(stream: &mut BodyDataStream) -> String {
         frame.push_str(std::str::from_utf8(&chunk).unwrap());
     }
     frame
+}
+
+/// Whether the stream ends (the body completes) within `wait`.
+async fn ends_within(stream: &mut BodyDataStream, wait: Duration) -> bool {
+    tokio::time::timeout(wait, async {
+        while let Some(chunk) = stream.next().await {
+            chunk.unwrap();
+        }
+    })
+    .await
+    .is_ok()
+}
+
+/// `token` signed again with an expiry `seconds` from now (negative: already
+/// expired).
+fn expiring_in(token: &str, seconds: i64) -> String {
+    let mut claims = JwtKeys::new(TEST_JWT_SECRET)
+        .unwrap()
+        .verify(token)
+        .unwrap();
+    claims.exp = usize::try_from(Utc::now().timestamp() + seconds).unwrap();
+    jsonwebtoken::encode(
+        &jsonwebtoken::Header::default(),
+        &claims,
+        &jsonwebtoken::EncodingKey::from_secret(TEST_JWT_SECRET).unwrap(),
+    )
+    .unwrap()
+}
+
+async fn set_status(app: &Router, token: &str, id: &str, status: &str) {
+    let uri = format!("/api/v1/admin/orders/{id}/status");
+    let (status, body) = call(
+        app,
+        "PATCH",
+        &uri,
+        Some(token),
+        Some(json!({ "status": status })),
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK, "{body}");
 }
 
 async fn one_margherita(app: &Router, pool: &PgPool, token: &str) -> String {
@@ -202,4 +244,101 @@ async fn query_token_works_for_streams(pool: PgPool) {
         StatusCode::UNAUTHORIZED,
         "only streams take a token in the URL"
     );
+}
+
+#[sqlx::test]
+async fn demo_staff_cannot_stream_a_real_customers_order(pool: PgPool) {
+    let app = app(pool.clone());
+    let (real_customer, _) = signup(&app, "real@example.com").await;
+    let staff = demo(&app, "staff").await;
+    let order = one_margherita(&app, &pool, &real_customer).await;
+
+    let (status, _, _) = open(
+        &app,
+        &format!("/api/v1/orders/{order}/events?token={staff}"),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::NOT_FOUND);
+}
+
+#[sqlx::test]
+async fn real_status_change_never_reaches_a_demo_kitchen_stream(pool: PgPool) {
+    let app = app(pool.clone());
+    let demo_staff = demo(&app, "staff").await;
+    let staff = real_staff(&app, &pool, "chef@example.com").await;
+    let (real_customer, _) = signup(&app, "real@example.com").await;
+    let demo_customer = demo(&app, "customer").await;
+    let real_order = one_margherita(&app, &pool, &real_customer).await;
+    let demo_order = one_margherita(&app, &pool, &demo_customer).await;
+    let (status, _, mut stream) = open(
+        &app,
+        &format!("/api/v1/admin/events?token={demo_staff}"),
+        None,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+
+    set_status(&app, &staff, &real_order, "accepted").await;
+    set_status(&app, &demo_staff, &demo_order, "accepted").await;
+
+    let frame = next_frame(&mut stream).await;
+    assert!(frame.contains("event: status_changed"), "{frame}");
+    assert!(
+        frame.contains(&demo_order),
+        "the first event heard is the demo order's, so the real one was dropped: {frame}"
+    );
+}
+
+#[sqlx::test]
+async fn order_stream_ends_when_the_token_expires(pool: PgPool) {
+    let app = app(pool.clone());
+    let (customer, _) = signup(&app, "owner@example.com").await;
+    let order = one_margherita(&app, &pool, &customer).await;
+    let short_lived = expiring_in(&customer, 1);
+
+    let (status, _, mut stream) = open(
+        &app,
+        &format!("/api/v1/orders/{order}/events?token={short_lived}"),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        ends_within(&mut stream, Duration::from_secs(2)).await,
+        "stream still open 2 s after a token that expires in 1 s"
+    );
+}
+
+#[sqlx::test]
+async fn kitchen_stream_ends_when_the_token_expires(pool: PgPool) {
+    let app = app(pool);
+    let staff = demo(&app, "staff").await;
+    let short_lived = expiring_in(&staff, 1);
+
+    let (status, _, mut stream) = open(
+        &app,
+        &format!("/api/v1/admin/events?token={short_lived}"),
+        None,
+    )
+    .await;
+
+    assert_eq!(status, StatusCode::OK);
+    assert!(
+        ends_within(&mut stream, Duration::from_secs(2)).await,
+        "stream still open 2 s after a token that expires in 1 s"
+    );
+}
+
+#[sqlx::test]
+async fn stream_with_an_expired_token_is_401(pool: PgPool) {
+    let app = app(pool);
+    let staff = demo(&app, "staff").await;
+    let expired = expiring_in(&staff, -5);
+
+    let (status, _, _) = open(&app, &format!("/api/v1/admin/events?token={expired}"), None).await;
+
+    assert_eq!(status, StatusCode::UNAUTHORIZED);
 }

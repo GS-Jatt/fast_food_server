@@ -57,7 +57,8 @@ All bodies are JSON with camelCase fields. Money is integer paise (`24900` = ₹
 
 Auth is `Authorization: Bearer <token>` (HS256, 24 h). The two event streams also accept
 `?token=`, because the browser's `EventSource` cannot send headers. A stream that falls behind
-receives `resync` and should refetch.
+receives `resync` and should refetch. A stream ends when its token expires; reconnecting with
+that token is then a 401.
 
 Demo staff see and change only orders placed by demo customers. Menu changes are public, and an
 hourly job puts the seed menu back (`menu_item_seeds`) and purges expired demo accounts.

@@ -198,23 +198,26 @@ pub async fn update_status(
 }
 
 /// Live events for one order: its owner, or staff allowed to read it. Takes
-/// `?token=` because `EventSource` cannot send headers.
+/// `?token=` because `EventSource` cannot send headers; ends when the token
+/// expires.
 pub async fn order_events(
     State(state): State<AppState>,
-    TokenUser(user): TokenUser,
+    TokenUser { user, expires_at }: TokenUser,
     Path(id): Path<Uuid>,
 ) -> AppResult<Sse<impl Stream<Item = Result<Event, axum::Error>>>> {
     repository::find_order(&state.db, Viewer::of(&user), id)
         .await?
         .ok_or(AppError::NotFound)?;
-    Ok(state.events.stream(move |event| event.order_id == id))
+    Ok(state
+        .events
+        .stream(expires_at, move |event| event.order_id == id))
 }
 
-/// Live events for the kitchen board. Demo staff hear only about demo
-/// accounts' orders.
+/// Live events for the kitchen board, ending when the token expires. Demo
+/// staff hear only about demo accounts' orders.
 pub async fn kitchen_events(
     State(state): State<AppState>,
-    TokenUser(user): TokenUser,
+    TokenUser { user, expires_at }: TokenUser,
 ) -> AppResult<impl IntoResponse> {
     if user.role != Role::Staff {
         return Err(AppError::Forbidden);
@@ -222,5 +225,5 @@ pub async fn kitchen_events(
     let demo_only = Viewer::of(&user).demo_only();
     Ok(state
         .events
-        .stream(move |event| !demo_only || event.from_demo))
+        .stream(expires_at, move |event| !demo_only || event.from_demo))
 }

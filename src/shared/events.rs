@@ -1,9 +1,9 @@
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use axum::response::sse::{Event, KeepAlive, Sse};
 use chrono::{DateTime, Utc};
 use serde::Serialize;
-use tokio::sync::broadcast;
+use tokio::{sync::broadcast, time::Instant};
 use tokio_stream::{
     Stream, StreamExt,
     wrappers::{BroadcastStream, errors::BroadcastStreamRecvError},
@@ -67,10 +67,15 @@ impl EventBus {
         let _no_listeners_is_fine = self.sender.send(event);
     }
 
-    /// An SSE response of the events `keep` lets through. A stream that falls
-    /// more than `CAPACITY` events behind gets one `resync` event, telling
-    /// the client to refetch.
-    pub fn stream<F>(&self, keep: F) -> Sse<impl Stream<Item = Result<Event, axum::Error>> + use<F>>
+    /// An SSE response of the events `keep` lets through, ending at `until`
+    /// (the token's expiry: a stream never outlives the token that opened
+    /// it). A stream that falls more than `CAPACITY` events behind gets one
+    /// `resync` event, telling the client to refetch.
+    pub fn stream<F>(
+        &self,
+        until: SystemTime,
+        keep: F,
+    ) -> Sse<impl Stream<Item = Result<Event, axum::Error>> + use<F>>
     where
         F: Fn(&OrderEvent) -> bool + Send + 'static,
     {
@@ -86,6 +91,16 @@ impl EventBus {
                     }
                 },
             );
+        // `end` yields one `None` at the deadline, where `map_while` stops the
+        // stream; an `until` already past ends it at once.
+        let deadline = Instant::now()
+            + until
+                .duration_since(SystemTime::now())
+                .unwrap_or(Duration::ZERO);
+        let end = tokio_stream::once(())
+            .then(move |()| tokio::time::sleep_until(deadline))
+            .map(|()| None);
+        let events = events.map(Some).merge(end).map_while(|event| event);
         Sse::new(events).keep_alive(KeepAlive::new().interval(KEEP_ALIVE))
     }
 }

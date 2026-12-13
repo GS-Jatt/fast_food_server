@@ -1,7 +1,7 @@
 mod common;
 
 use axum::{Router, http::StatusCode};
-use common::{app, call, item_id, place, signup};
+use common::{app, call, item_id, place, real_staff, signup};
 use serde_json::{Value, json};
 use sqlx::PgPool;
 
@@ -17,17 +17,6 @@ async fn demo(app: &Router, role: &str) -> String {
     .await;
     assert_eq!(status, StatusCode::CREATED, "{body}");
     body["token"].as_str().unwrap().to_owned()
-}
-
-/// A real (non-demo) staff member: signed up, then promoted in the database.
-async fn real_staff(app: &Router, pool: &PgPool, email: &str) -> String {
-    let (token, _) = signup(app, email).await;
-    sqlx::query("UPDATE users SET role = 'staff' WHERE email = $1")
-        .bind(email)
-        .execute(pool)
-        .await
-        .unwrap();
-    token
 }
 
 async fn one_margherita(app: &Router, pool: &PgPool, token: &str) -> String {

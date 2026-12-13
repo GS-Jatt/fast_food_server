@@ -74,6 +74,17 @@ pub async fn signup(app: &Router, email: &str) -> (String, Value) {
     )
 }
 
+/// A real (non-demo) staff member: signed up, then promoted in the database.
+pub async fn real_staff(app: &Router, pool: &PgPool, email: &str) -> String {
+    let (token, _) = signup(app, email).await;
+    sqlx::query("UPDATE users SET role = 'staff' WHERE email = $1")
+        .bind(email)
+        .execute(pool)
+        .await
+        .unwrap();
+    token
+}
+
 /// Id of a seeded menu item by name.
 pub async fn item_id(pool: &PgPool, name: &str) -> i32 {
     sqlx::query_scalar("SELECT id FROM menu_items WHERE name = $1")
