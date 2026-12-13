@@ -1,5 +1,7 @@
 mod common;
 
+use std::time::Duration;
+
 use axum::{Router, http::StatusCode};
 use common::{app, call, signup};
 use fast_food_server::features::menu::repository::restore_seed_menu;
@@ -293,4 +295,72 @@ async fn restore_seed_menu_undoes_staff_edits(pool: PgPool) {
             .await
             .unwrap();
     assert!(archived, "dishes staff added are archived, not deleted");
+}
+
+/// Waits until some session in this test's database is blocked on a lock.
+async fn until_a_session_waits_on_a_lock(pool: &PgPool) {
+    let blocked = async {
+        loop {
+            let waiting: i64 = sqlx::query_scalar(
+                "SELECT count(*) FROM pg_stat_activity
+                 WHERE datname = current_database() AND wait_event_type = 'Lock'",
+            )
+            .fetch_one(pool)
+            .await
+            .unwrap();
+            if waiting > 0 {
+                return;
+            }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    };
+    tokio::time::timeout(Duration::from_secs(5), blocked)
+        .await
+        .expect("no session waited on a lock within 5 s");
+}
+
+#[sqlx::test]
+async fn restore_seed_menu_waits_for_a_concurrent_insert(pool: PgPool) {
+    let margherita = common::item_id(&pool, "Margherita").await;
+    sqlx::query("UPDATE menu_items SET archived_at = now() WHERE id = $1")
+        .bind(margherita)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let mut insert = pool.begin().await.unwrap();
+    let added: i32 = sqlx::query_scalar(
+        "INSERT INTO menu_items
+             (category_id, name, description, price_paise, image_url, ingredients, is_veg, sold_out)
+         SELECT category_id, name, description, price_paise, image_url, ingredients, is_veg, sold_out
+         FROM menu_items WHERE id = $1
+         RETURNING id",
+    )
+    .bind(margherita)
+    .fetch_one(&mut *insert)
+    .await
+    .unwrap();
+
+    let reset = tokio::spawn({
+        let pool = pool.clone();
+        async move { restore_seed_menu(&pool).await }
+    });
+    until_a_session_waits_on_a_lock(&pool).await;
+    insert.commit().await.unwrap();
+    let result = reset.await.unwrap();
+
+    assert!(
+        result.is_ok(),
+        "a staff dish named like a seed dish, inserted mid-reset, must not roll the reset back: {result:?}"
+    );
+    let live: Vec<i32> = sqlx::query_scalar(
+        "SELECT id FROM menu_items WHERE lower(name) = 'margherita' AND archived_at IS NULL",
+    )
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        live,
+        vec![margherita],
+        "the seed dish is live again and the staff copy {added} is archived"
+    );
 }

@@ -115,6 +115,13 @@ pub async fn archive_item(db: &PgPool, id: i32) -> sqlx::Result<bool> {
 /// Returns how many dishes changed.
 pub async fn restore_seed_menu(db: &PgPool) -> sqlx::Result<u64> {
     let mut tx = db.begin().await?;
+    // Staff writes wait until the reset commits. Otherwise a dish inserted
+    // mid-reset is missed by the archive step, and when it is named like a
+    // seed dish, unarchiving that seed dish breaks the live-name index and
+    // the whole reset rolls back.
+    sqlx::query("LOCK TABLE menu_items IN SHARE ROW EXCLUSIVE MODE")
+        .execute(&mut *tx)
+        .await?;
     let added = sqlx::query(
         "UPDATE menu_items SET archived_at = now()
          WHERE archived_at IS NULL
