@@ -3,6 +3,12 @@
 REST API for [Fast Order](https://github.com/GS-Jatt/Fast-Order), a food-ordering web app for a
 small local restaurant. Built with Rust, [axum](https://github.com/tokio-rs/axum) and Postgres.
 
+## The web app
+
+The React client lives in [Fast-Order](https://github.com/GS-Jatt/Fast-Order). Its
+[README](https://github.com/GS-Jatt/Fast-Order/blob/main/README.md) covers the demo buttons,
+features and how to run the two together.
+
 ## Run locally
 
 Needs Docker. From the repo root:
